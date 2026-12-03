@@ -1,0 +1,102 @@
+name: Windows ve macOS paketlerini hazırla
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: "Taslak sürüm numarası (ör. 0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+          - os: macos-latest
+            platform: macos
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Depoyu al
+        uses: actions/checkout@v4
+      - name: Node.js kur
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Rust kur
+        uses: dtolnay/rust-toolchain@stable
+      - name: Bağımlılıkları kur
+        run: npm install --no-audit --no-fund
+      - name: Sürüm numarasını ayarla
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: node scripts/set-release-version.mjs
+      - name: Uygulama simgelerini oluştur
+        run: npm run tauri -- icon src-tauri/app-icon.svg
+      - name: Masaüstü paketini derle
+        run: npm run tauri -- build
+      - name: Windows kurulum paketlerini hazırla
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          $files = @()
+          $files += Get-ChildItem -Path src-tauri/target/release/bundle/msi/*.msi -File -ErrorAction SilentlyContinue
+          $files += Get-ChildItem -Path src-tauri/target/release/bundle/nsis/*.exe -File -ErrorAction SilentlyContinue
+          if ($files.Count -eq 0) { throw "Windows installer packages were not generated." }
+          $files | Copy-Item -Destination release-assets
+      - name: macOS kurulum paketini hazırla
+        if: matrix.platform == 'macos'
+        run: |
+          mkdir -p release-assets
+          cp src-tauri/target/release/bundle/dmg/*.dmg release-assets/
+      - name: Windows kurulum paketlerini sakla
+        if: matrix.platform == 'windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: installers-windows
+          path: release-assets/*
+          if-no-files-found: error
+      - name: macOS kurulum paketini sakla
+        if: matrix.platform == 'macos'
+        uses: actions/upload-artifact@v4
+        with:
+          name: installers-macos
+          path: release-assets/*
+          if-no-files-found: error
+
+  draft-release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Windows paketlerini indir
+        uses: actions/download-artifact@v4
+        with:
+          name: installers-windows
+          path: release-assets
+      - name: macOS paketlerini indir
+        uses: actions/download-artifact@v4
+        with:
+          name: installers-macos
+          path: release-assets
+      - name: Sürüm etiketini denetle
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: |
+          if [[ ! "$RELEASE_VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Sürüm numarası 0.1.0 biçiminde olmalı." >&2
+            exit 1
+          fi
+          echo "RELEASE_TAG=v${RELEASE_VERSION#v}" >> "$GITHUB_ENV"
+      - name: GitHub Releases'te taslak oluştur
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$RELEASE_TAG" release-assets/* --draft --title "Video İndirmece $RELEASE_TAG" --generate-notes
