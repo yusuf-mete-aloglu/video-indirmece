@@ -140,7 +140,12 @@ async function downloadInBrowser(
 
   if (signal.aborted) return { status: "cancelled" };
   const blobType = responseKind ? contentType : hasGenericType ? "" : media.contentType;
-  const blob = new Blob(chunks, { type: blobType });
+  const blobParts: BlobPart[] = chunks.map((chunk) => {
+    const buffer = new ArrayBuffer(chunk.byteLength);
+    new Uint8Array(buffer).set(chunk);
+    return buffer;
+  });
+  const blob = new Blob(blobParts, { type: blobType });
   const objectUrl = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = objectUrl;
