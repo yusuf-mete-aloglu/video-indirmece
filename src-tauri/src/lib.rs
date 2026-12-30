@@ -168,6 +168,9 @@ async fn download_to_path(
         if cancel_flag.load(Ordering::Relaxed) {
             return Err("İndirme iptal edildi.".to_string());
         }
+        if received_bytes == 0 {
+            return Err("Kaynak boş bir dosya gönderdi.".to_string());
+        }
         file.flush().await.map_err(|_| "İndirme dosyası tamamlanamadı.".to_string())?;
         Ok(())
     }.await;

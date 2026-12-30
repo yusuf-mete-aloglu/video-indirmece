@@ -112,7 +112,7 @@ async function downloadInBrowser(
   if (!response.body) throw new Error("Tarayıcı indirme akışını başlatamadı. Masaüstü uygulamasını deneyin.");
 
   const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
+  const chunks: BlobPart[] = [];
   let receivedBytes = 0;
   try {
     while (true) {
@@ -128,7 +128,7 @@ async function downloadInBrowser(
         await reader.cancel();
         throw new Error("Bu dosya tarayıcı indirmesi için büyük. Daha büyük dosyalar için masaüstü uygulamasını kullanın.");
       }
-      chunks.push(value);
+      chunks.push(value.buffer instanceof ArrayBuffer ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : value.slice());
       onProgress({ receivedBytes, totalBytes, status: "downloading" });
     }
   } catch (error) {
@@ -139,13 +139,9 @@ async function downloadInBrowser(
   }
 
   if (signal.aborted) return { status: "cancelled" };
+  if (receivedBytes === 0) throw new Error("Kaynak boş bir dosya gönderdi.");
   const blobType = responseKind ? contentType : hasGenericType ? "" : media.contentType;
-  const blobParts: BlobPart[] = chunks.map((chunk) => {
-    const buffer = new ArrayBuffer(chunk.byteLength);
-    new Uint8Array(buffer).set(chunk);
-    return buffer;
-  });
-  const blob = new Blob(blobParts, { type: blobType });
+  const blob = new Blob(chunks, { type: blobType });
   const objectUrl = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = objectUrl;
